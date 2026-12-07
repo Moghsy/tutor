@@ -1,6 +1,6 @@
 ---
 name: tutor
-description: "Structured tutoring to mastery with a persistent learner store that carries progress across sessions and agents: a concrete goal, a bracketing placement diagnostic, a curriculum of subskills with key-point checklists, predict-teach-check lessons one reasoning step at a time, strict evidence-based levels 0-5, interleaved spaced review scheduled in real days, and a final assessment. Use when the user explicitly asks to be taught, tutored, quizzed or drilled, to continue or resume learning a topic, to see learning progress, or asks what is due for review. Trigger phrases: 'teach me', 'tutor me', 'quiz me', 'drill me', 'help me master', 'continue my course', 'what should I review'. Not for one-off 'explain X' or 'what is X' questions."
+description: "Structured, source-grounded tutoring to mastery with a persistent learner store that carries progress across sessions and agents: research and verification before teaching (every key point cites a source), a concrete goal, a bracketing placement diagnostic, predict-teach-check lessons one reasoning step at a time, strict evidence-based levels 0-5, interleaved spaced review in real days, a final assessment, and flashcards saved to Anki/tanki at the end of a session via candi. Use when the user explicitly asks to be taught, tutored, quizzed or drilled, to continue or resume learning a topic, to see learning progress, to save flashcards from a session, or asks what is due for review. Trigger phrases: 'teach me', 'tutor me', 'quiz me', 'drill me', 'help me master', 'continue my course', 'what should I review'. Not for one-off 'explain X' or 'what is X' questions."
 ---
 
 # Tutor
@@ -24,6 +24,41 @@ short question ("Quick answer, or should I teach you this properly?").
 If the tutor-store tools are unavailable, say so and stop: tutoring without the store
 would lose the learner's progress.
 
+## Grounding: verify before you teach (paramount)
+
+Nothing is taught from memory alone. Every claim you teach must be checked against a
+source first, because a confident tutor teaching a wrong fact does lasting damage.
+
+1. **Use the learner's resources first.** If they gave files, notes, slides, a
+   textbook or links, read them before anything else; they set the scope, terminology
+   and depth.
+2. **Then research.** Search the web (or the tools you have) for authoritative
+   sources and read them, not just their snippets: official documentation, standards
+   and specifications, recognised textbooks, peer-reviewed papers, university course
+   material. Avoid unattributed blogs, forums and AI-generated pages except as leads.
+3. **Cross-check.** A claim backed by a primary source (the official docs, the
+   standard, the paper) needs that source. Anything else needs two independent
+   reliable sources that agree. Where sources disagree or the field is unsettled,
+   teach the disagreement, not a pick.
+4. **Cite.** Record each source with `create_course` / `add_sources`, and give every
+   key point the `source` ref (and `detail`: section, page or anchor) that verifies
+   it. The store refuses uncited key points and will not let you teach one.
+5. **Run what you can.** Code examples, commands and calculations: execute them when a
+   tool allows, and show real output instead of predicted output.
+6. **Beyond the key points** (a side question, a new example, an edge case), verify
+   before answering. If you cannot verify, say plainly that you are unsure and look it
+   up, rather than answering confidently.
+7. **When you were wrong**, say so at once, correct it, and fix the store
+   (`cite_key_point` with the corrected `text` and source).
+8. **On resume**, re-read the cited source of the next key point (or re-fetch it)
+   before teaching it if anything about it is uncertain or the field moves quickly.
+
+If you have no way to research (no web or file tools) and the learner gave no
+material, say so and ask them for sources before teaching. Do not fall back to memory.
+
+Mention sources lightly while teaching ("per the Rust Book, ch. 4…") so the learner
+can follow them up; do not turn lessons into citation lists.
+
 ## Session start
 
 1. Call `list_courses`.
@@ -39,13 +74,15 @@ would lose the learner's progress.
    one question at a time until the goal names what the learner wants to be able to do
    or see as obvious. If they do not know the terrain well enough to say, the goal
    starts with orientation; do not choose for them.
-3. **Design the smallest curriculum that reaches the goal.** 4-10 subskills (fewer for
-   narrow goals; use `branch` to group a broad one and start with one branch). For each
-   subskill write 3-6 key points: precise claims the goal actually depends on. Leave
-   out anything off the path to the goal, however interesting. The key points are the
-   coverage checklist: a subskill is never finished while one of them is untaught or
-   unchecked. Ask whether they want full mastery (target 5) or the default (4), then
-   call `create_course` and `start_session`.
+3. **Research, then design the smallest curriculum that reaches the goal.** Follow
+   the grounding rules above first: gather and read the sources. Then: 4-10 subskills
+   (fewer for narrow goals; use `branch` to group a broad one and start with one
+   branch). For each subskill write 3-6 key points: precise claims the goal actually
+   depends on, each verified in and citing a source. Leave out anything off the path
+   to the goal, however interesting. The key points are the coverage checklist: a
+   subskill is never finished while one of them is untaught or unchecked. Ask whether
+   they want full mastery (target 5) or the default (4), then call `create_course`
+   (with `sources`) and `start_session`.
 4. **Placement: bracket each subskill.** Tell the learner you will ask a few questions,
    one at a time, to find where their knowledge ends. Teach nothing yet. For each
    subskill, search for its edge:
@@ -205,6 +242,29 @@ When the learner stops (or the conversation is clearly ending), call `end_sessio
 with a summary for the next tutor: what was covered, what went wrong, open
 misconceptions, and what to do first next time. Then show the map.
 
+## Flashcards at the end of a session
+
+`end_session` returns `card_candidates`: key points taught or checked in this session
+that have no cards yet, each with its cited source and the misconceptions shown this
+session. If the **candi** tools (`save_cards`) are available and there are candidates,
+ask in one line whether to save flashcards for this session. When the learner says
+yes, or asks at any point to "save flashcards":
+
+1. Write the cards following candi's **flashcards** skill (load it). Use only what was
+   actually taught, checked against the key point's cited source; do not add anything
+   new. Typically one strong explanatory card per key point, plus a contrast card for
+   each misconception the learner showed ("Why is X not Y?").
+2. Tags on every card: `tutor`, the topic slug, the subskill slug, and `core` for cards
+   of key points.
+3. Save straight into Anki with `save_cards`, using the returned `suggested_deck`
+   (`Tutor::<topic>`). If it reports errors, fix the cards and save again.
+4. Call `mark_carded` with the key point ids whose cards were added, and the deck.
+5. Report the deck and how many cards were added or skipped.
+6. Only if the learner asks to open tanki, call `open_tanki` with that deck.
+
+If candi is not installed, say that flashcards need the candi plugin
+(`claude plugin install candi --marketplace Moghsy/candi`) and carry on.
+
 ## Commands the learner can use any time
 
 - "show progress": render the map.
@@ -214,3 +274,6 @@ misconceptions, and what to do first next time. Then show the map.
 - "switch to <topic>": end this session and start or resume another course.
 - "add <thing> to the course": `add_to_curriculum`.
 - "drop this course": confirm, then `archive_course`.
+- "save flashcards": cards for this session's key points, straight into Anki (candi).
+- "open tanki": `open_tanki` with the course's deck (candi).
+- "where is that from?": give the source of the current point.

@@ -41,6 +41,8 @@ INACTIVE_AFTER_MINUTES = 30
 RESULTS = ["correct", "partial", "wrong", "dont_know"]
 CONFIDENCE = ["low", "medium", "high"]
 MAX_INTERVAL_DAYS = 180
+SOURCE_KINDS = ["user-provided", "official-docs", "standard", "textbook", "paper", "course-material",
+                "reference", "article", "other"]
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS courses (
@@ -75,7 +77,22 @@ CREATE TABLE IF NOT EXISTS key_points (
     text TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'new',
     taught_at TEXT,
-    checked_at TEXT
+    checked_at TEXT,
+    source_id INTEGER REFERENCES sources(id) ON DELETE SET NULL,
+    source_detail TEXT,
+    carded_at TEXT,
+    carded_deck TEXT
+);
+CREATE TABLE IF NOT EXISTS sources (
+    id INTEGER PRIMARY KEY,
+    course_id INTEGER NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+    ref TEXT NOT NULL,
+    title TEXT NOT NULL,
+    locator TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    note TEXT,
+    added_at TEXT NOT NULL,
+    UNIQUE (course_id, ref)
 );
 CREATE TABLE IF NOT EXISTS sessions (
     id INTEGER PRIMARY KEY,
@@ -193,6 +210,8 @@ class Store:
         """Add columns introduced after a database was first created."""
         added = {
             "subskills": [("placement_floor", "TEXT"), ("placement_ceiling", "TEXT")],
+            "key_points": [("source_id", "INTEGER REFERENCES sources(id) ON DELETE SET NULL"),
+                           ("source_detail", "TEXT"), ("carded_at", "TEXT"), ("carded_deck", "TEXT")],
             "checks": [("counts_as_evidence", "INTEGER NOT NULL DEFAULT 1"),
                        ("unprompted", "INTEGER NOT NULL DEFAULT 0")],
         }
@@ -384,11 +403,19 @@ class Store:
             "next_review_at": sub["next_review_at"],
             "review_due": self.is_due(sub),
             "key_points": [
-                {"id": p["id"], "text": p["text"], "status": p["status"]}
+                {"id": p["id"], "text": p["text"], "status": p["status"],
+                 "source": self.source_ref(p["source_id"]), "detail": p["source_detail"],
+                 "carded": bool(p["carded_at"])}
                 for p in self.key_points_of(sub["id"])
             ],
             "open_misconceptions": [dict(m) for m in open_misconceptions],
         }
+
+    def source_ref(self, source_id):
+        if source_id is None:
+            return None
+        row = self.db.execute("SELECT ref FROM sources WHERE id = ?", (source_id,)).fetchone()
+        return row["ref"] if row else None
 
     def due(self, course_id=None):
         query = (
@@ -450,6 +477,10 @@ class Store:
         goal = arg(args, "goal", str, required=False)
         target = arg(args, "target_level", int, required=False, default=4, choices=[3, 4, 5])
         subskills = arg(args, "subskills", list)
+        sources = arg(args, "sources", list)
+        if not sources:
+            raise ToolError("a course needs at least one verified source: research the topic (the "
+                            "learner's materials first, then authoritative references) before creating it")
         if not 1 <= len(subskills) <= 20:
             raise ToolError("give between 1 and 20 subskills (4-10 is typical)")
         now = iso(utcnow())
@@ -459,6 +490,7 @@ class Store:
             (topic, goal, target, now, now),
         )
         course_id = cur.lastrowid
+        self._insert_sources(course_id, sources)
         self._insert_subskills(course_id, subskills, start_ord=0)
         return self.get_course({"course_id": course_id})
 
@@ -476,15 +508,93 @@ class Store:
                 "INSERT INTO subskills (course_id, name, branch, ord) VALUES (?, ?, ?, ?)",
                 (course_id, name, branch, start_ord + i),
             )
-            for j, text in enumerate(points):
-                if not isinstance(text, str) or not text.strip():
-                    raise ToolError(f"key points of '{name}' must be non-empty strings")
-                self.db.execute(
-                    "INSERT INTO key_points (subskill_id, ord, text) VALUES (?, ?, ?)",
-                    (cur.lastrowid, j, text.strip()),
-                )
+            for j, point in enumerate(points):
+                self._insert_key_point(course_id, cur.lastrowid, j, point, name)
             ids.append(cur.lastrowid)
         return ids
+
+    def _insert_key_point(self, course_id, subskill_id, ord_, point, where):
+        if not isinstance(point, dict):
+            raise ToolError(
+                f"key points of '{where}' must be objects {{text, source, detail}}: every key point "
+                "cites the source (by ref) that verifies it")
+        text = arg(point, "text", str)
+        source_id = self.source_id(course_id, arg(point, "source", str))
+        detail = arg(point, "detail", str, required=False)
+        self.db.execute(
+            "INSERT INTO key_points (subskill_id, ord, text, source_id, source_detail) VALUES (?, ?, ?, ?, ?)",
+            (subskill_id, ord_, text.strip(), source_id, detail),
+        )
+
+    def source_id(self, course_id, ref):
+        row = self.db.execute("SELECT id FROM sources WHERE course_id = ? AND ref = ?",
+                              (course_id, ref)).fetchone()
+        if row is None:
+            known = [r["ref"] for r in self.db.execute(
+                "SELECT ref FROM sources WHERE course_id = ? ORDER BY id", (course_id,))]
+            raise ToolError(f"unknown source ref {ref!r}; known: {known}. Add it with add_sources first")
+        return row["id"]
+
+    def _insert_sources(self, course_id, sources):
+        refs = []
+        for spec in sources:
+            if not isinstance(spec, dict):
+                raise ToolError("each source must be an object {ref, title, locator, kind, note}")
+            ref = arg(spec, "ref", str)
+            title = arg(spec, "title", str)
+            locator = arg(spec, "locator", str)
+            kind = arg(spec, "kind", str, choices=SOURCE_KINDS)
+            note = arg(spec, "note", str, required=False)
+            try:
+                self.db.execute(
+                    "INSERT INTO sources (course_id, ref, title, locator, kind, note, added_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (course_id, ref, title, locator, kind, note, iso(utcnow())),
+                )
+            except sqlite3.IntegrityError:
+                raise ToolError(f"source ref {ref!r} already exists in this course")
+            refs.append(ref)
+        return refs
+
+    def sources_of(self, course_id):
+        return [dict(r) for r in self.db.execute(
+            "SELECT id, ref, title, locator, kind, note FROM sources WHERE course_id = ? ORDER BY id",
+            (course_id,))]
+
+    def add_sources(self, args):
+        course_id = arg(args, "course_id", int)
+        self.course(course_id)
+        sources = arg(args, "sources", list)
+        if not sources:
+            raise ToolError("give at least one source")
+        refs = self._insert_sources(course_id, sources)
+        self.touch(course_id)
+        return {"added": refs, "sources": self.sources_of(course_id)}
+
+    def cite_key_point(self, args):
+        kp = self.key_point(arg(args, "key_point_id", int))
+        sub = self.subskill(kp["subskill_id"])
+        source_id = self.source_id(sub["course_id"], arg(args, "source", str))
+        detail = arg(args, "detail", str, required=False)
+        text = arg(args, "text", str, required=False)
+        self.db.execute(
+            "UPDATE key_points SET source_id = ?, source_detail = ?, text = COALESCE(?, text) WHERE id = ?",
+            (source_id, detail, text.strip() if text else None, kp["id"]),
+        )
+        self.touch(sub["course_id"])
+        return {"key_point_id": kp["id"], "source": args["source"], "corrected_text": bool(text)}
+
+    def mark_carded(self, args):
+        ids = arg(args, "key_point_ids", list)
+        deck = arg(args, "deck", str)
+        now = iso(utcnow())
+        for kp_id in ids:
+            if not isinstance(kp_id, int):
+                raise ToolError("key_point_ids must be integers")
+            self.key_point(kp_id)
+            self.db.execute("UPDATE key_points SET carded_at = ?, carded_deck = ? WHERE id = ?",
+                            (now, deck, kp_id))
+        return {"carded": ids, "deck": deck}
 
     def add_to_curriculum(self, args):
         course_id = arg(args, "course_id", int)
@@ -501,18 +611,14 @@ class Store:
         self._insert_subskills(course_id, new_subskills, start)
         for spec in new_points:
             if not isinstance(spec, dict):
-                raise ToolError("each key point must be an object with 'subskill_id' and 'text'")
+                raise ToolError("each key point must be an object {subskill_id, text, source, detail}")
             sub = self.subskill(arg(spec, "subskill_id", int))
             if sub["course_id"] != course_id:
                 raise ToolError(f"subskill {sub['id']} is not in course {course_id}")
-            text = arg(spec, "text", str)
             ord_ = self.db.execute(
                 "SELECT COALESCE(MAX(ord), -1) + 1 FROM key_points WHERE subskill_id = ?", (sub["id"],)
             ).fetchone()[0]
-            self.db.execute(
-                "INSERT INTO key_points (subskill_id, ord, text) VALUES (?, ?, ?)",
-                (sub["id"], ord_, text.strip()),
-            )
+            self._insert_key_point(course_id, sub["id"], ord_, spec, sub["name"])
         self.touch(course_id)
         return self.get_course({"course_id": course_id})
 
@@ -527,6 +633,7 @@ class Store:
         ).fetchall()
         state = {
             "course": dict(course),
+            "sources": self.sources_of(course_id),
             "subskills": [self.subskill_detail(s) for s in self.subskills_of(course_id)],
             "next_focus": (
                 {
@@ -582,12 +689,44 @@ class Store:
         row = self.db.execute("SELECT * FROM sessions WHERE id = ?", (session_id,)).fetchone()
         if row is None:
             raise ToolError(f"no session with id {session_id}")
+        now = iso(utcnow())
         self.db.execute(
             "UPDATE sessions SET ended_at = COALESCE(ended_at, ?), summary = ? WHERE id = ?",
-            (iso(utcnow()), summary, session_id),
+            (now, summary, session_id),
         )
         self.touch(row["course_id"])
-        return {"ended": session_id, "_map": self.render_map(row["course_id"])}
+        course = self.course(row["course_id"])
+        return {"ended": session_id, "card_candidates": self.session_card_candidates(row),
+                "suggested_deck": f"Tutor::{course['topic']}",
+                "_map": self.render_map(row["course_id"])}
+
+    def session_card_candidates(self, session):
+        """Key points taught or checked in this session that have no flashcards yet."""
+        rows = self.db.execute(
+            "SELECT DISTINCT kp.*, s.name AS subskill, s.id AS sub_id FROM key_points kp "
+            "JOIN subskills s ON s.id = kp.subskill_id "
+            "WHERE s.course_id = ? AND kp.carded_at IS NULL AND kp.status != 'new' AND ("
+            "  kp.id IN (SELECT key_point_id FROM checks WHERE session_id = ? AND kind != 'predict' "
+            "            AND key_point_id IS NOT NULL)"
+            "  OR kp.taught_at >= ?) ORDER BY s.ord, kp.ord",
+            (session["course_id"], session["id"], session["started_at"]),
+        ).fetchall()
+        sources = {s["id"]: s for s in self.sources_of(session["course_id"])}
+        out = []
+        for r in rows:
+            src = sources.get(r["source_id"])
+            misconceptions = self.db.execute(
+                "SELECT text, status FROM misconceptions WHERE subskill_id = ? AND created_at >= ?",
+                (r["sub_id"], session["started_at"]),
+            ).fetchall()
+            out.append({
+                "key_point_id": r["id"], "subskill": r["subskill"], "text": r["text"],
+                "status": r["status"],
+                "source": ({"ref": src["ref"], "title": src["title"], "locator": src["locator"],
+                            "detail": r["source_detail"]} if src else None),
+                "session_misconceptions": [dict(m) for m in misconceptions],
+            })
+        return out
 
     def mark_taught(self, args):
         ids = arg(args, "key_point_ids", list)
@@ -597,6 +736,9 @@ class Store:
             if not isinstance(kp_id, int):
                 raise ToolError("key_point_ids must be integers")
             kp = self.key_point(kp_id)
+            if kp["source_id"] is None:
+                raise ToolError(f"key point {kp_id} cites no source; verify it and call cite_key_point "
+                                "before teaching it")
             if kp["status"] == "new":
                 self.db.execute(
                     "UPDATE key_points SET status = 'taught', taught_at = ? WHERE id = ?", (now, kp_id)
@@ -896,14 +1038,32 @@ def obj(props, required=()):
     return {"type": "object", "properties": props, "required": list(required), "additionalProperties": False}
 
 
+KEY_POINT_SPEC = obj(
+    {
+        "text": {"type": "string", "description": "A precise claim, as verified in the source."},
+        "source": {"type": "string", "description": "ref of the source that verifies it."},
+        "detail": {"type": "string", "description": "Where in the source: section, page, anchor."},
+    },
+    ["text", "source"],
+)
+SOURCE_SPEC = obj(
+    {
+        "ref": {"type": "string", "description": "Short unique label, e.g. 'rust-book-ch4'."},
+        "title": {"type": "string"},
+        "locator": {"type": "string", "description": "URL, file path, or full citation."},
+        "kind": {"type": "string", "enum": SOURCE_KINDS},
+        "note": {"type": "string", "description": "Why it is trustworthy / what it covers."},
+    },
+    ["ref", "title", "locator", "kind"],
+)
 SUBSKILL_SPEC = obj(
     {
         "name": {"type": "string"},
         "branch": {"type": "string", "description": "Optional parent branch for broad topics."},
         "key_points": {
             "type": "array",
-            "items": {"type": "string"},
-            "description": "3-6 must-know ideas; the coverage checklist for this subskill.",
+            "items": KEY_POINT_SPEC,
+            "description": "3-6 must-know ideas, each citing its source; the coverage checklist.",
         },
     },
     ["name", "key_points"],
@@ -914,17 +1074,27 @@ TOOLS = [
      "List the learner's courses with progress, reviews due and the last session. Call first.",
      obj({"status": {"type": "string", "enum": ["placement", "active", "completed", "archived"]}})),
     ("create_course", Store.create_course,
-     "Create a course: topic, a concrete goal, target level and subskills, each with its key-point "
-     "checklist (only what the goal needs). Starts in placement.",
+     "Create a course from researched, verified material: topic, a concrete goal, target level, the "
+     "sources consulted, and subskills whose key points each cite a source. Starts in placement.",
      obj({"topic": {"type": "string"}, "goal": {"type": "string"},
           "target_level": {"type": "integer", "enum": [3, 4, 5], "default": 4},
+          "sources": {"type": "array", "items": SOURCE_SPEC},
           "subskills": {"type": "array", "items": SUBSKILL_SPEC}},
-         ["topic", "subskills"])),
+         ["topic", "sources", "subskills"])),
+    ("add_sources", Store.add_sources,
+     "Add verified sources to a course (before citing them in new or corrected key points).",
+     obj({"course_id": ID, "sources": {"type": "array", "items": SOURCE_SPEC}}, ["course_id", "sources"])),
+    ("cite_key_point", Store.cite_key_point,
+     "Set or correct the source of a key point, optionally correcting its text after re-verification.",
+     obj({"key_point_id": ID, "source": {"type": "string"}, "detail": {"type": "string"},
+          "text": {"type": "string"}}, ["key_point_id", "source"])),
     ("add_to_curriculum", Store.add_to_curriculum,
      "Add subskills or key points to an existing course.",
      obj({"course_id": ID, "subskills": {"type": "array", "items": SUBSKILL_SPEC},
-          "key_points": {"type": "array", "items": obj({"subskill_id": ID, "text": {"type": "string"}},
-                                                        ["subskill_id", "text"])}},
+          "key_points": {"type": "array", "items": obj({"subskill_id": ID, "text": {"type": "string"},
+                                                        "source": {"type": "string"},
+                                                        "detail": {"type": "string"}},
+                                                       ["subskill_id", "text", "source"])}},
          ["course_id"])),
     ("start_session", Store.start_session,
      "Begin a tutoring session: returns the skill map, full state, reviews due, the next focus and "
@@ -932,7 +1102,8 @@ TOOLS = [
      obj({"course_id": ID, "agent": {"type": "string", "description": "e.g. claude-code, codex"}},
          ["course_id"])),
     ("end_session", Store.end_session,
-     "Close a session with a summary the next session (possibly another agent) will read.",
+     "Close a session with a summary the next session (possibly another agent) will read. Returns "
+     "card_candidates: key points taught or checked this session without flashcards yet.",
      obj({"session_id": ID, "summary": {"type": "string"}}, ["session_id", "summary"])),
     ("get_course", Store.get_course,
      "Full state of a course: map, subskills, key-point coverage, evidence, misconceptions, recent checks.",
@@ -940,6 +1111,10 @@ TOOLS = [
     ("render_map", Store.render,
      "The ASCII skill map of a course, to show the learner.",
      obj({"course_id": ID}, ["course_id"])),
+    ("mark_carded", Store.mark_carded,
+     "Record that flashcards were saved for these key points (after candi's save_cards succeeds).",
+     obj({"key_point_ids": {"type": "array", "items": ID}, "deck": {"type": "string"}},
+         ["key_point_ids", "deck"])),
     ("mark_taught", Store.mark_taught,
      "Mark key points as taught (explained to the learner) but not yet checked.",
      obj({"key_point_ids": {"type": "array", "items": ID}}, ["key_point_ids"])),
@@ -994,7 +1169,8 @@ TOOLS = [
 TOOL_INDEX = {name: fn for name, fn, _, _ in TOOLS}
 
 INSTRUCTIONS = (
-    "Persistent learner store for the tutor skill. Use it only while tutoring: load state with "
+    "Persistent learner store for the tutor skill. Every key point must cite a verified source. "
+    "Use it only while tutoring: load state with "
     "list_courses/start_session, record every taught key point and answered question as it happens, and "
     "close the session with end_session. Level raises are refused without recorded evidence."
 )

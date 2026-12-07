@@ -9,6 +9,11 @@ same store.
 
 ## What it does
 
+- **Verifies before it teaches.** Before building a course it reads the materials you
+  give it, then researches authoritative sources (official docs, standards, textbooks,
+  papers) and cross-checks claims. Every key point cites the source that verifies it,
+  and the store refuses to create a course without sources or to teach an uncited
+  point. Code and calculations are run when possible, not predicted.
 - **Pins down your goal**, then builds the smallest curriculum that reaches it:
   subskills, each with a checklist of 3-6 key points, so nothing gets skipped.
 - **Finds where your knowledge ends** with a short placement quiz that narrows in on
@@ -24,6 +29,10 @@ same store.
   when the idea was no longer fresh.
 - **Spaced review in real days**, interleaved across subskills, so what you learn
   sticks.
+- **Saves flashcards to Anki** at the end of a session (with the
+  [candi](https://github.com/Moghsy/candi) plugin): cards for what you covered,
+  checked against the cited sources, straight into a `Tutor::<topic>` deck in
+  tanki or Anki, and tanki opened in a new tab if you ask.
 - **Shows progress** as a map:
 
   ```
@@ -34,6 +43,9 @@ same store.
   ```
 
 ## Requirements
+
+- **Web access for the agent** (its web search and fetch tools), or your own materials:
+  the tutor will not teach from memory alone.
 
 - **Python 3.8+** on your `PATH` as `python3`. Nothing else: the store uses only the
   standard library (SQLite included).
@@ -112,11 +124,28 @@ Just ask your agent:
 | "just tell me" / "teach me" | Explains the current point directly, then checks it |
 | "harder" / "easier" | Adjusts difficulty |
 | "drop this course" | Archives it (after confirming) |
+| "save flashcards" | Cards for this session's material, straight into Anki (needs candi) |
+| "open tanki" | tanki in a new terminal tab, on the course's deck (needs candi) |
+| "where is that from?" | The source behind the current point |
 
 One-off questions ("what is a left join?") get a normal answer. The tutor only starts
 when you ask to be taught.
 
 When you stop, the agent writes a session summary for whichever agent picks it up next.
+
+## Flashcards with candi
+
+Install [candi](https://github.com/Moghsy/candi) alongside the tutor:
+
+```bash
+claude plugin install candi --marketplace Moghsy/candi
+```
+
+(For Codex: clone it and run its `scripts/install-codex.sh`.) At the end of a session
+the tutor offers to save cards for the key points you covered that don't have cards yet,
+imports them straight into Anki through tanki (or AnkiConnect), and remembers which key
+points are carded so it never makes duplicates. See candi's README for the recommended
+tanki setting that lets cards be saved while tanki is open.
 
 ## Your data
 
@@ -142,7 +171,8 @@ sent anywhere except what your agent itself sends to its model.
 | `tests/test_server.py` | End-to-end tests that drive the server over stdio MCP |
 
 The store enforces the rules the skill relies on, so they hold across sessions and
-agents: level raises need evidence, one level at a time; predictions and low-confidence
+agents: every course has sources and every key point cites one; level raises need
+evidence, one level at a time; predictions and low-confidence
 answers are not evidence; recall only counts when the idea was inactive; a course
 cannot be completed without passing the final assessment.
 

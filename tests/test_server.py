@@ -12,6 +12,8 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 
+SOURCE = {"ref": "pg-docs", "title": "PostgreSQL docs: Joined Tables", "kind": "official-docs",
+          "locator": "https://www.postgresql.org/docs/current/queries-table-expressions.html"}
 SERVER = os.path.join(os.path.dirname(__file__), "..", "server", "tutor_store.py")
 
 
@@ -78,11 +80,13 @@ class TutorStoreTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def make_course(self):
+        kp = lambda text: {"text": text, "source": "pg-docs", "detail": "7.2.1.1 Joined Tables"}
         data = self.c.ok(
             "create_course", topic="SQL joins", goal="write joins confidently",
+            sources=[SOURCE],
             subskills=[
-                {"name": "Inner join", "key_points": ["matches rows on a predicate", "drops non-matches"]},
-                {"name": "Outer joins", "key_points": ["left keeps all left rows", "nulls fill gaps"]},
+                {"name": "Inner join", "key_points": [kp("matches rows on a predicate"), kp("drops non-matches")]},
+                {"name": "Outer joins", "key_points": [kp("left keeps all left rows"), kp("nulls fill gaps")]},
             ],
         )
         subs = data["state"]["subskills"]
@@ -289,6 +293,73 @@ class TutorStoreTest(unittest.TestCase):
         cols = {r[1] for r in store.db.execute("PRAGMA table_info(subskills)")}
         self.assertIn("placement_floor", cols)
         store.db.close()
+
+    def test_courses_must_be_grounded(self):
+        err, _, texts = self.c.call("create_course", topic="T", sources=[],
+                                    subskills=[{"name": "A", "key_points": [{"text": "x", "source": "s"}]}])
+        self.assertTrue(err and "verified source" in texts[0])
+        err, _, texts = self.c.call("create_course", topic="T", sources=[SOURCE],
+                                    subskills=[{"name": "A", "key_points": ["uncited claim"]}])
+        self.assertTrue(err and "cites the source" in texts[0])
+        err, _, texts = self.c.call("create_course", topic="T", sources=[SOURCE],
+                                    subskills=[{"name": "A", "key_points": [{"text": "x", "source": "nope"}]}])
+        self.assertTrue(err and "unknown source ref" in texts[0])
+        # Nothing half-created after a refusal.
+        self.assertEqual(self.c.ok("list_courses")["courses"], [])
+
+    def test_sources_and_corrections(self):
+        course_id, subs = self.make_course()
+        state = self.c.ok("get_course", course_id=course_id)["state"]
+        self.assertEqual(state["sources"][0]["ref"], "pg-docs")
+        self.assertEqual(state["subskills"][0]["key_points"][0]["source"], "pg-docs")
+        self.c.ok("add_sources", course_id=course_id, sources=[
+            {"ref": "sql-std", "title": "ISO/IEC 9075-2", "locator": "ISO/IEC 9075-2:2023 7.10", "kind": "standard"}])
+        err, _, texts = self.c.call("add_sources", course_id=course_id, sources=[SOURCE])
+        self.assertTrue(err and "already exists" in texts[0])
+        kp = subs[0]["key_points"][0]["id"]
+        r = self.c.ok("cite_key_point", key_point_id=kp, source="sql-std", detail="7.10",
+                      text="returns rows where the join predicate is true")
+        self.assertTrue(r["corrected_text"])
+        kp_state = self.c.ok("get_course", course_id=course_id)["state"]["subskills"][0]["key_points"][0]
+        self.assertEqual((kp_state["source"], kp_state["text"]),
+                         ("sql-std", "returns rows where the join predicate is true"))
+        new = self.c.ok("add_to_curriculum", course_id=course_id, key_points=[
+            {"subskill_id": subs[0]["id"], "text": "ON vs WHERE", "source": "pg-docs"}])
+        self.assertEqual(len(new["state"]["subskills"][0]["key_points"]), 3)
+
+    def test_uncited_legacy_point_cannot_be_taught(self):
+        course_id, subs = self.make_course()
+        kp = subs[0]["key_points"][0]["id"]
+        con = sqlite3.connect(self.db)
+        con.execute("UPDATE key_points SET source_id = NULL WHERE id = ?", (kp,))
+        con.commit()
+        con.close()
+        err, _, texts = self.c.call("mark_taught", key_point_ids=[kp])
+        self.assertTrue(err and "cites no source" in texts[0])
+        self.c.ok("cite_key_point", key_point_id=kp, source="pg-docs")
+        self.c.ok("mark_taught", key_point_ids=[kp])
+
+    def test_session_card_candidates(self):
+        course_id, subs, sid = self.active_course()
+        taught, checked, untouched = (subs[0]["key_points"][0]["id"], subs[0]["key_points"][1]["id"],
+                                      subs[1]["key_points"][0]["id"])
+        self.c.ok("mark_taught", key_point_ids=[taught])
+        self.c.ok("record_check", session_id=sid, key_point_id=checked, kind="check", result="correct",
+                  question="q")
+        self.c.ok("add_misconception", subskill_id=subs[0]["id"], text="thinks INNER keeps nulls")
+        ended = self.c.ok("end_session", session_id=sid, summary="s")
+        ids = [c["key_point_id"] for c in ended["card_candidates"]]
+        self.assertEqual(ids, [taught, checked])
+        self.assertNotIn(untouched, ids)
+        self.assertEqual(ended["suggested_deck"], "Tutor::SQL joins")
+        first = ended["card_candidates"][0]
+        self.assertEqual(first["source"]["ref"], "pg-docs")
+        self.assertEqual(first["session_misconceptions"][0]["text"], "thinks INNER keeps nulls")
+        self.c.ok("mark_carded", key_point_ids=[taught, checked], deck="Tutor::SQL joins")
+        sid2 = self.c.ok("start_session", course_id=course_id)["session_id"]
+        self.c.ok("record_check", session_id=sid2, key_point_id=taught, kind="recall", result="correct",
+                  question="q2")
+        self.assertEqual(self.c.ok("end_session", session_id=sid2, summary="s2")["card_candidates"], [])
 
     def test_bad_input_is_reported_not_fatal(self):
         err, _, texts = self.c.call("record_check", kind="nonsense", result="correct", question="q")
