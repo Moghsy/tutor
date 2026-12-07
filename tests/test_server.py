@@ -1,0 +1,302 @@
+"""End-to-end tests: drive tutor_store.py over stdio MCP, as an agent would.
+
+Run: python3 -m unittest discover -s tests
+"""
+
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+
+SERVER = os.path.join(os.path.dirname(__file__), "..", "server", "tutor_store.py")
+
+
+class Client:
+    def __init__(self, db_path):
+        env = dict(os.environ, TUTOR_DB=db_path)
+        self.proc = subprocess.Popen(
+            [sys.executable, SERVER], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            env=env, text=True, encoding="utf-8",
+        )
+        self.next_id = 0
+
+    def rpc(self, method, params=None, notify=False):
+        msg = {"jsonrpc": "2.0", "method": method, "params": params or {}}
+        if not notify:
+            self.next_id += 1
+            msg["id"] = self.next_id
+        self.proc.stdin.write(json.dumps(msg) + "\n")
+        self.proc.stdin.flush()
+        if notify:
+            return None
+        return json.loads(self.proc.stdout.readline())
+
+    def call(self, name, **arguments):
+        reply = self.rpc("tools/call", {"name": name, "arguments": arguments})
+        result = reply["result"]
+        texts = [c["text"] for c in result["content"]]
+        data = {}
+        for t in texts:
+            try:
+                data = json.loads(t)
+            except json.JSONDecodeError:
+                data.setdefault("_text", t)
+        if not result.get("isError"):
+            maps = [t for t in texts if t.startswith("Topic:")]
+            if maps:
+                data["_map"] = maps[0]
+        return result.get("isError", False), data, texts
+
+    def ok(self, name, **arguments):
+        err, data, texts = self.call(name, **arguments)
+        if err:
+            raise AssertionError(f"{name} failed: {texts}")
+        return data
+
+    def close(self):
+        self.proc.stdin.close()
+        self.proc.stdout.close()
+        self.proc.wait(timeout=5)
+
+
+class TutorStoreTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = os.path.join(self.tmp.name, "sub", "tutor.db")
+        self.c = Client(self.db)
+        init = self.c.rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                         "clientInfo": {"name": "test", "version": "0"}})
+        self.assertEqual(init["result"]["serverInfo"]["name"], "tutor-store")
+        self.assertIsNone(self.c.rpc("notifications/initialized", notify=True))
+
+    def tearDown(self):
+        self.c.close()
+        self.tmp.cleanup()
+
+    def make_course(self):
+        data = self.c.ok(
+            "create_course", topic="SQL joins", goal="write joins confidently",
+            subskills=[
+                {"name": "Inner join", "key_points": ["matches rows on a predicate", "drops non-matches"]},
+                {"name": "Outer joins", "key_points": ["left keeps all left rows", "nulls fill gaps"]},
+            ],
+        )
+        subs = data["state"]["subskills"]
+        return data["state"]["course"]["id"], subs
+
+    def test_tools_list(self):
+        names = {t["name"] for t in self.c.rpc("tools/list")["result"]["tools"]}
+        self.assertTrue({"create_course", "record_check", "set_level", "start_session"} <= names)
+        self.assertIn("error", self.c.rpc("no/such/method"))
+
+    def test_full_flow(self):
+        course_id, subs = self.make_course()
+        inner, outer = subs
+        session = self.c.ok("start_session", course_id=course_id, agent="test")
+        sid = session["session_id"]
+        self.assertEqual(session["next_step"], "run the placement diagnostic, then call place_levels")
+
+        # Placement is refused without a diagnostic.
+        err, _, texts = self.c.call("place_levels", course_id=course_id,
+                                    levels=[{"subskill_id": inner["id"], "level": 2}])
+        self.assertTrue(err and "diagnostic" in texts[0])
+        self.c.ok("record_check", session_id=sid, key_point_id=inner["key_points"][0]["id"],
+                  kind="diagnostic", result="partial", question="What does INNER JOIN return?")
+        placed = self.c.ok("place_levels", course_id=course_id,
+                           levels=[{"subskill_id": inner["id"], "level": 2}])
+        self.assertEqual(placed["state"]["course"]["status"], "active")
+        self.assertIn("<- current focus", placed["_map"])
+
+        # Teach then check: a prompted check alone is not enough to raise.
+        kp = inner["key_points"][0]["id"]
+        self.c.ok("mark_taught", key_point_ids=[kp])
+        r = self.c.ok("record_check", session_id=sid, key_point_id=kp, kind="check",
+                      result="correct", question="q1")
+        self.assertEqual(r["key_point_status"], "checked")
+        self.assertFalse(r["can_raise_level"])
+        err, _, texts = self.c.call("set_level", subskill_id=inner["id"], level=3, reason="did well")
+        self.assertTrue(err and "not enough evidence" in texts[0])
+
+        # A recall straight away is not retrieval: the idea is still active.
+        r = self.c.ok("record_check", session_id=sid, subskill_id=inner["id"], kind="recall",
+                      result="correct", question="q2")
+        self.assertFalse(r["counted_as_unprompted"])
+        self.assertFalse(r["can_raise_level"])
+        # Interleave two checks on other material; now recall counts.
+        for q in ("o1", "o2"):
+            self.c.ok("record_check", session_id=sid, subskill_id=outer["id"], kind="check",
+                      result="correct", question=q)
+        r = self.c.ok("record_check", session_id=sid, subskill_id=inner["id"], kind="recall",
+                      result="correct", question="q2b")
+        self.assertTrue(r["counted_as_unprompted"])
+        self.assertTrue(r["can_raise_level"])
+        # Skipping levels is refused; one step is accepted.
+        err, _, _ = self.c.call("set_level", subskill_id=inner["id"], level=4, reason="x")
+        self.assertTrue(err)
+        self.c.ok("set_level", subskill_id=inner["id"], level=3, reason="recall + check")
+        # The evidence was consumed by the raise.
+        err, _, _ = self.c.call("set_level", subskill_id=inner["id"], level=4, reason="again")
+        self.assertTrue(err)
+
+        # Confident and wrong suggests a misconception; a wrong check un-checks the point.
+        r = self.c.ok("record_check", session_id=sid, key_point_id=kp, kind="check",
+                      result="wrong", confidence="high", question="q3")
+        self.assertEqual(r["key_point_status"], "taught")
+        self.assertIn("misconception", r["hint"])
+        m = self.c.ok("add_misconception", subskill_id=inner["id"], text="thinks INNER keeps nulls")
+        state = self.c.ok("get_course", course_id=course_id)["state"]
+        self.assertEqual(len(state["subskills"][0]["open_misconceptions"]), 1)
+        self.c.ok("resolve_misconception", misconception_id=m["misconception_id"], resolution="fixed")
+
+        # Wrong answer makes the subskill due now; lowering is always allowed.
+        self.assertEqual(len(self.c.ok("due_reviews", course_id=course_id)["due"]), 1)
+        self.c.ok("set_level", subskill_id=inner["id"], level=1, reason="failed")
+
+        # Completion is refused until targets and finals are met.
+        err, _, texts = self.c.call("complete_course", course_id=course_id)
+        self.assertTrue(err and "target" in texts[0])
+
+        ended = self.c.ok("end_session", session_id=sid, summary="covered inner join basics")
+        self.assertEqual(ended["ended"], sid)
+        resumed = self.c.ok("start_session", course_id=course_id, agent="codex")
+        self.assertEqual(resumed["previous_sessions"][0]["summary"], "covered inner join basics")
+        courses = self.c.ok("list_courses")["courses"]
+        self.assertEqual(courses[0]["topic"], "SQL joins")
+
+    def test_level_five_needs_edge_and_teachback(self):
+        course_id, subs = self.make_course()
+        sid = self.c.ok("start_session", course_id=course_id)["session_id"]
+        s = subs[0]["id"]
+        self.c.ok("record_check", session_id=sid, subskill_id=s, kind="diagnostic",
+                  result="correct", question="d")
+        self.c.ok("place_levels", course_id=course_id, levels=[{"subskill_id": s, "level": 4}])
+        for kind in ("recall", "review"):
+            r = self.c.ok("record_check", session_id=sid, subskill_id=s, kind=kind,
+                          result="correct", question=kind)
+        self.assertFalse(r["can_raise_level"])
+        self.assertTrue(any("teachback" in m for m in r["missing_to_raise"]))
+        self.c.ok("record_check", session_id=sid, subskill_id=s, kind="edge", result="correct", question="e")
+        r = self.c.ok("record_check", session_id=sid, subskill_id=s, kind="teachback",
+                      result="correct", question="t")
+        self.assertTrue(r["can_raise_level"])
+        self.c.ok("set_level", subskill_id=s, level=5, reason="edge + teachback")
+
+    def test_completion(self):
+        course_id, subs = self.make_course()
+        sid = self.c.ok("start_session", course_id=course_id)["session_id"]
+        self.c.ok("record_check", session_id=sid, subskill_id=subs[0]["id"], kind="diagnostic",
+                  result="correct", question="d")
+        self.c.ok("place_levels", course_id=course_id,
+                  levels=[{"subskill_id": s["id"], "level": 4} for s in subs])
+        for s in subs:
+            self.c.ok("record_check", session_id=sid, subskill_id=s["id"], kind="final",
+                      result="correct", question="f")
+        err, _, texts = self.c.call("complete_course", course_id=course_id)
+        self.assertTrue(err and "integrative" in texts[0])
+        self.c.ok("record_check", session_id=sid, course_id=course_id, kind="final",
+                  result="correct", question="integrative")
+        done = self.c.ok("complete_course", course_id=course_id)
+        self.assertEqual(done["completed"], course_id)
+
+    def test_spacing_grows_only_across_real_gaps(self):
+        course_id, subs = self.make_course()
+        s = subs[0]["id"]
+        r1 = self.c.ok("record_check", subskill_id=s, kind="diagnostic", result="correct", question="a")
+        r2 = self.c.ok("record_check", subskill_id=s, kind="check", result="correct", question="b")
+        self.assertEqual(r1["next_review_at"][:10], r2["next_review_at"][:10])  # still ~1 day
+        # Pretend the last test was 3 days ago: the interval should now stretch to 2.5 days.
+        old = (datetime.now(timezone.utc) - timedelta(days=3)).replace(microsecond=0).isoformat()
+        con = sqlite3.connect(self.db)
+        con.execute("UPDATE subskills SET last_tested_at = ? WHERE id = ?", (old, s))
+        con.commit()
+        con.close()
+        r3 = self.c.ok("record_check", subskill_id=s, kind="review", result="correct", question="c")
+        gap = datetime.fromisoformat(r3["next_review_at"]) - datetime.now(timezone.utc)
+        self.assertGreater(gap, timedelta(days=2.4))
+
+    def active_course(self):
+        course_id, subs = self.make_course()
+        sid = self.c.ok("start_session", course_id=course_id)["session_id"]
+        self.c.ok("record_check", session_id=sid, subskill_id=subs[0]["id"], kind="diagnostic",
+                  result="partial", question="d")
+        self.c.ok("place_levels", course_id=course_id, levels=[
+            {"subskill_id": subs[0]["id"], "level": 2, "floor": "knows SELECT",
+             "ceiling": "cannot predict join row counts"}])
+        return course_id, subs, sid
+
+    def test_prediction_is_never_evidence(self):
+        course_id, subs, sid = self.active_course()
+        kp = subs[0]["key_points"][0]["id"]
+        r = self.c.ok("record_check", session_id=sid, key_point_id=kp, kind="predict",
+                      result="correct", question="guess what happens next")
+        self.assertFalse(r["counts_as_evidence"])
+        self.assertIn("resolving", r["hint"])
+        state = self.c.ok("get_course", course_id=course_id)["state"]
+        sub = state["subskills"][0]
+        self.assertEqual(sub["evidence_since_last_level_change"]["correct"], 0)
+        self.assertEqual(sub["key_points"][0]["status"], "new")
+
+    def test_low_confidence_correct_is_fragile(self):
+        course_id, subs, sid = self.active_course()
+        kp = subs[0]["key_points"][0]["id"]
+        r = self.c.ok("record_check", session_id=sid, key_point_id=kp, kind="check",
+                      result="correct", confidence="low", question="q")
+        self.assertFalse(r["counts_as_evidence"])
+        self.assertNotEqual(r["key_point_status"], "checked")
+        self.assertEqual(r["evidence_since_last_level_change"]["fragile_correct_not_counted"], 1)
+        self.assertIn("reinforcing", r["hint"])
+
+    def test_dont_know_is_a_gap(self):
+        course_id, subs, sid = self.active_course()
+        err, _, texts = self.c.call("record_check", session_id=sid, subskill_id=subs[0]["id"],
+                                    kind="check", result="dont_know", confidence="high", question="q")
+        self.assertTrue(err and "no confidence" in texts[0])
+        r = self.c.ok("record_check", session_id=sid, subskill_id=subs[0]["id"], kind="check",
+                      result="dont_know", question="q")
+        self.assertIn("gap", r["hint"])
+        self.assertEqual(r["evidence_since_last_level_change"]["dont_know"], 1)
+
+    def test_placement_bounds_are_kept(self):
+        course_id, _, _ = self.active_course()
+        sub = self.c.ok("get_course", course_id=course_id)["state"]["subskills"][0]
+        self.assertEqual(sub["placement"], {"floor": "knows SELECT",
+                                            "ceiling": "cannot predict join row counts"})
+
+    def test_migrates_an_old_database(self):
+        old = os.path.join(self.tmp.name, "old.db")
+        con = sqlite3.connect(old)
+        con.executescript(
+            "CREATE TABLE subskills (id INTEGER PRIMARY KEY, course_id INTEGER, name TEXT, branch TEXT,"
+            " ord INTEGER, level INTEGER DEFAULT 0, evidence_from_check_id INTEGER DEFAULT 0,"
+            " level_changed_at TEXT, last_tested_at TEXT, review_interval_days REAL DEFAULT 0,"
+            " next_review_at TEXT);"
+            "CREATE TABLE checks (id INTEGER PRIMARY KEY, course_id INTEGER, session_id INTEGER,"
+            " subskill_id INTEGER, key_point_id INTEGER, kind TEXT, result TEXT, confidence TEXT,"
+            " question TEXT, answer_note TEXT, created_at TEXT);"
+            "INSERT INTO checks (course_id, kind, result, question, created_at)"
+            " VALUES (1, 'recall', 'correct', 'q', '2026-01-01T00:00:00+00:00');")
+        con.commit()
+        con.close()
+        sys.path.insert(0, os.path.dirname(SERVER))
+        import tutor_store
+        store = tutor_store.Store(old)
+        row = store.db.execute("SELECT unprompted, counts_as_evidence FROM checks").fetchone()
+        self.assertEqual((row[0], row[1]), (1, 1))
+        cols = {r[1] for r in store.db.execute("PRAGMA table_info(subskills)")}
+        self.assertIn("placement_floor", cols)
+        store.db.close()
+
+    def test_bad_input_is_reported_not_fatal(self):
+        err, _, texts = self.c.call("record_check", kind="nonsense", result="correct", question="q")
+        self.assertTrue(err and "kind" in texts[0])
+        err, _, _ = self.c.call("get_course", course_id=999)
+        self.assertTrue(err)
+        self.assertEqual(self.c.rpc("ping")["result"], {})  # server still alive
+
+
+if __name__ == "__main__":
+    unittest.main()

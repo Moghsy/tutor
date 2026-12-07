@@ -1,0 +1,15 @@
+{
+  "name": "tutor",
+  "version": "0.1.0",
+  "description": "Socratic-style tutoring to mastery with a persistent learner store shared across sessions and agents.",
+  "keywords": [
+    "tutor",
+    "learning",
+    "spaced-repetition",
+    "mcp"
+  ],
+  "author": {
+    "name": "Moghsy"
+  },
+  "repository": "https://github.com/Moghsy/tutor"
+}

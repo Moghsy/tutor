@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "tutor-store": {
+      "command": "python3",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/server/tutor_store.py"]
+    }
+  }
+}

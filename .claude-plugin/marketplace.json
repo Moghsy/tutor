@@ -1,0 +1,14 @@
+{
+  "name": "tutor",
+  "owner": {
+    "name": "Moghsy"
+  },
+  "plugins": [
+    {
+      "name": "tutor",
+      "source": "./",
+      "description": "Tutoring to mastery with a persistent learner store."
+    }
+  ],
+  "description": "Tutoring to mastery with a persistent learner store."
+}
