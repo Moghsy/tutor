@@ -256,11 +256,21 @@ yes, or asks at any point to "save flashcards":
    each misconception the learner showed ("Why is X not Y?").
 2. Tags on every card: `tutor`, the topic slug, the subskill slug, and `core` for cards
    of key points.
-3. Save straight into Anki with `save_cards`, using the returned `suggested_deck`
+3. Give each card a `source`: the key point's citation in plain text (source title plus
+   detail, e.g. `PostgreSQL docs, 13.2 Transaction Isolation`), and an `id`:
+   `kp-<key point id>` (add `-2`, `-3` for further cards of the same key point;
+   `kp-<id>-mc` for a misconception card). With ids, a corrected key point's cards can
+   be re-saved later and update in place.
+4. Save straight into Anki with `save_cards`, using the returned `suggested_deck`
    (`Tutor::<topic>`). If it reports errors, fix the cards and save again.
-4. Call `mark_carded` with the key point ids whose cards were added, and the deck.
-5. Report the deck and how many cards were added or skipped.
-6. Only if the learner asks to open tanki, call `open_tanki` with that deck.
+5. Call `mark_carded` with the key point ids whose cards were added or updated, and the
+   deck.
+6. Report the deck and how many cards were added, updated or skipped. If the learner
+   wants them gone, `undo_import` removes that save.
+7. Only if the learner asks to open tanki, call `open_tanki` with that deck.
+
+When a key point is corrected with `cite_key_point` after it was carded, rewrite its
+cards with the same ids and save them again so Anki holds the corrected version.
 
 If candi is not installed, say that flashcards need the candi plugin
 (`claude plugin install candi --marketplace Moghsy/candi`) and carry on.

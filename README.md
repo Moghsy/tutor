@@ -144,7 +144,9 @@ claude plugin install candi --marketplace Moghsy/candi
 (For Codex: clone it and run its `scripts/install-codex.sh`.) At the end of a session
 the tutor offers to save cards for the key points you covered that don't have cards yet,
 imports them straight into Anki through tanki (or AnkiConnect), and remembers which key
-points are carded so it never makes duplicates. See candi's README for the recommended
+points are carded so it never makes duplicates. Each card carries its source citation,
+and a key point corrected later can have its cards re-saved, updating them in place;
+"undo that" removes the last save. See candi's README for the recommended
 tanki setting that lets cards be saved while tanki is open.
 
 ## Your data
