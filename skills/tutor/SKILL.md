@@ -154,8 +154,9 @@ not for structure.
   misconception produces.
 - Ask ONE question at a time. End the message right after it and wait. No hints,
   sample answers or teaching after the question.
-- Ask them to **think out loud**: a sentence on how they got there, and for
-  non-trivial questions their confidence (low / medium / high).
+- Do not ask for their confidence or for an explanation of how they got there. Read
+  both from the answer itself (see below). If an answer is too bare to judge, make the
+  next question one that needs reasoning, rather than asking them to justify.
 - Where tools are available, set practical exercises ("write a query that…", "predict
   what this prints") and check the actual output, not the learner's description of it.
 
@@ -164,6 +165,12 @@ not for structure.
 Read the reasoning, not just the verdict: a right answer from a confused model is a
 warning, and a wrong answer from sound reasoning is progress. Put what they actually
 said or got wrong in `answer_note`.
+
+**Infer confidence from the answer**; never ask for it. High: direct, specific,
+gives the mechanism or volunteers caveats. Low: hedges ("I think", "maybe", "not
+sure"), a question mark, a bare guess, or several options offered. Medium: a correct
+claim with no reasoning shown and no hedging. When it is unclear, treat it as medium
+and let the next question settle it.
 
 | | High confidence | Low confidence | "I don't know" |
 |---|---|---|---|
@@ -185,7 +192,7 @@ said or got wrong in `answer_note`.
 
 - After teaching a key point: `mark_taught`.
 - After every answer: `record_check`, with the `session_id`, the `key_point_id` (or
-  `subskill_id`), an honest `result`, the `question`, the `confidence` if asked, and
+  `subskill_id`), an honest `result`, the `question`, the inferred `confidence`, and
   the `answer_note`. Choose `kind` precisely:
   - `predict`: a guess about the next, untaught step.
   - `check`: asked right after you taught it.

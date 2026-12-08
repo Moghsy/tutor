@@ -21,9 +21,9 @@ same store.
 - **Teaches before it tests.** For new material: you predict the next step, it
   explains one reasoning step at a time, then checks you understood. As you advance it
   switches to Socratic questioning, edge cases and "explain it back".
-- **Reads your answers properly.** Confident and wrong is treated as a misconception
-  to repair; right but unsure is treated as fragile; "I don't know" is a gap, not a
-  mistake.
+- **Reads your answers properly.** It judges your confidence from how you answer,
+  without asking. Confident and wrong is treated as a misconception to repair; right
+  but unsure is treated as fragile; "I don't know" is a gap, not a mistake.
 - **Levels are earned, not given** (0 unaware → 5 can teach it). The store refuses to
   raise a level without recorded evidence, including at least one answer from memory
   when the idea was no longer fresh.
