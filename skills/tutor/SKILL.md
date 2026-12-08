@@ -43,14 +43,19 @@ source first, because a confident tutor teaching a wrong fact does lasting damag
 4. **Cite.** Record each source with `create_course` / `add_sources`, and give every
    key point the `source` ref (and `detail`: section, page or anchor) that verifies
    it. The store refuses uncited key points and will not let you teach one.
-5. **Run what you can.** Code examples, commands and calculations: execute them when a
+5. **Code is its own primary source.** When the topic is a codebase the learner can
+   reach, the code is what verifies a claim about its behaviour: read it, cite it as kind
+   `source-code` with the locator `path:start-end@commit` (or a symbol), and run its
+   tests where you can. Claims about intent (why it was built that way) still need
+   documentation, commit messages or the learner's team.
+6. **Run what you can.** Code examples, commands and calculations: execute them when a
    tool allows, and show real output instead of predicted output.
-6. **Beyond the key points** (a side question, a new example, an edge case), verify
+7. **Beyond the key points** (a side question, a new example, an edge case), verify
    before answering. If you cannot verify, say plainly that you are unsure and look it
    up, rather than answering confidently.
-7. **When you were wrong**, say so at once, correct it, and fix the store
+8. **When you were wrong**, say so at once, correct it, and fix the store
    (`cite_key_point` with the corrected `text` and source).
-8. **On resume**, re-read the cited source of the next key point (or re-fetch it)
+9. **On resume**, re-read the cited source of the next key point (or re-fetch it)
    before teaching it if anything about it is uncertain or the field moves quickly.
 
 If you have no way to research (no web or file tools) and the learner gave no
@@ -58,6 +63,15 @@ material, say so and ask them for sources before teaching. Do not fall back to m
 
 Mention sources lightly while teaching ("per the Rust Book, ch. 4…") so the learner
 can follow them up; do not turn lessons into citation lists.
+
+## Teaching add-ons
+
+Add-ons are optional skills, installed separately, that change where and how a lesson
+is delivered (for example, in an editor instead of the chat). Their names start with
+`tutor-`. If any is available, read its description at session start; when it says it
+applies to the course, load it and follow it for delivery. Everything in this skill
+still holds: grounding, recording, levels and reviews. When an add-on is missing,
+switched off or stops working mid-session, teach in the chat as usual without comment.
 
 ## Session start
 

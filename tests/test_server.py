@@ -317,6 +317,17 @@ class TutorStoreTest(unittest.TestCase):
         # Nothing half-created after a refusal.
         self.assertEqual(self.c.ok("list_courses")["courses"], [])
 
+    def test_code_is_a_source(self):
+        code = {"ref": "code-registry", "title": "ProviderRegistry.resolve", "kind": "source-code",
+                "locator": "src/payments/registry.ts:12-30@a1b2c3d"}
+        data = self.c.ok("create_course", topic="Checkout flow", goal="add a provider independently",
+                         sources=[code], subskills=[{"name": "Provider registry", "key_points": [
+                             {"text": "providers are looked up by config key", "source": "code-registry",
+                              "detail": "ProviderRegistry.resolve"}]}])
+        state = data["state"]
+        self.assertEqual(state["sources"][0]["kind"], "source-code")
+        self.assertEqual(state["subskills"][0]["key_points"][0]["source"], "code-registry")
+
     def test_sources_and_corrections(self):
         course_id, subs = self.make_course()
         state = self.c.ok("get_course", course_id=course_id)["state"]

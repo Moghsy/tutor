@@ -134,6 +134,27 @@ when you ask to be taught.
 
 When you stop, the agent writes a session summary for whichever agent picks it up next.
 
+## Optional: learn a codebase in Neovim (tutor-code-tour)
+
+`tutor-code-tour` is a separate add-on that teaches code inside Neovim with
+[code-tour.nvim](https://github.com/Moghsy/code-tour). Ask "teach me how checkout works
+end to end" and one code tour walks the feature's route: at each box the tutor asks you
+to predict, you answer in the editor (`<leader>ar`), and the explanation appears on the
+code once you have answered. Progress, levels and reviews are the same as any course;
+the map stays in the chat. Code is cited as `source-code` (`path:lines@commit`), and when
+the code you learned changes, the tutor notices on resume and teaches the difference.
+
+The tutor never depends on it. Without the add-on, without code-tour, or with lesson
+mode off, the tutor teaches in the chat as usual.
+
+1. Install code-tour.nvim and turn on its lesson mode: `opts = { lesson = true }`.
+2. Install the add-on:
+   - Claude Code: `claude plugin install tutor-code-tour@tutor`
+   - Codex: `~/projects/tutor/scripts/install-codex.sh --code-tour`
+
+To remove it: `claude plugin uninstall tutor-code-tour@tutor`, or
+`install-codex.sh --no-code-tour`; setting `lesson = false` alone also switches it off.
+
 ## Flashcards with candi
 
 Install [candi](https://github.com/Moghsy/candi) alongside the tutor:

@@ -8,6 +8,11 @@
       "name": "tutor",
       "source": "./",
       "description": "Tutoring to mastery with a persistent learner store."
+    },
+    {
+      "name": "tutor-code-tour",
+      "source": "./plugins/tutor-code-tour",
+      "description": "Optional add-on: teach a codebase inside Neovim through code-tour's lesson mode."
     }
   ],
   "description": "Tutoring to mastery with a persistent learner store."

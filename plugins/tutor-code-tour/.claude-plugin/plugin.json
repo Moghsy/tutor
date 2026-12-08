@@ -1,0 +1,15 @@
+{
+  "name": "tutor-code-tour",
+  "version": "0.1.0",
+  "description": "Optional add-on for tutor: teach a codebase inside Neovim through code-tour's lesson mode.",
+  "keywords": [
+    "tutor",
+    "code-tour",
+    "neovim",
+    "onboarding"
+  ],
+  "author": {
+    "name": "Moghsy"
+  },
+  "repository": "https://github.com/Moghsy/tutor"
+}

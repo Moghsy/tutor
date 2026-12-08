@@ -42,7 +42,7 @@ RESULTS = ["correct", "partial", "wrong", "dont_know"]
 CONFIDENCE = ["low", "medium", "high"]
 MAX_INTERVAL_DAYS = 180
 SOURCE_KINDS = ["user-provided", "official-docs", "standard", "textbook", "paper", "course-material",
-                "reference", "article", "other"]
+                "reference", "article", "source-code", "other"]
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS courses (
@@ -1069,7 +1069,8 @@ SOURCE_SPEC = obj(
     {
         "ref": {"type": "string", "description": "Short unique label, e.g. 'rust-book-ch4'."},
         "title": {"type": "string"},
-        "locator": {"type": "string", "description": "URL, file path, or full citation."},
+        "locator": {"type": "string", "description": "URL, file path, or full citation. For source-code: "
+                                                    "path:start-end@commit (or a symbol) in the repository."},
         "kind": {"type": "string", "enum": SOURCE_KINDS},
         "note": {"type": "string", "description": "Why it is trustworthy / what it covers."},
     },
