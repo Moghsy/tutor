@@ -1021,6 +1021,25 @@ class Store:
         return {"completed": course_id, "weakest_areas": [dict(w) for w in weakest],
                 "_map": self.render_map(course_id)}
 
+    def raise_target(self, args):
+        course_id = arg(args, "course_id", int)
+        target = arg(args, "target_level", int, choices=[4, 5])
+        course = self.course(course_id)
+        if course["status"] == "archived":
+            raise ToolError("course is archived")
+        if target <= course["target_level"]:
+            raise ToolError(f"target is already {course['target_level']}; it can only be raised")
+        reopened = course["status"] == "completed"
+        now = iso(utcnow())
+        self.db.execute(
+            "UPDATE courses SET target_level = ?, updated_at = ?"
+            + (", status = 'active', completed_at = NULL" if reopened else "")
+            + " WHERE id = ?",
+            (target, now, course_id),
+        )
+        return {"course_id": course_id, "old_target": course["target_level"], "new_target": target,
+                "reopened": reopened, "_map": self.render_map(course_id)}
+
     def archive_course(self, args):
         course_id = arg(args, "course_id", int)
         self.course(course_id)
@@ -1162,6 +1181,11 @@ TOOLS = [
     ("complete_course", Store.complete_course,
      "Mark a course mastered. Refused unless every subskill is at target and the final assessment passed.",
      obj({"course_id": ID}, ["course_id"])),
+    ("raise_target", Store.raise_target,
+     "Raise a course's target level (e.g. 4 to 5) when the learner chooses to go further. Reopens a "
+     "completed course so tutoring can continue toward the new target.",
+     obj({"course_id": ID, "target_level": {"type": "integer", "enum": [4, 5]}},
+         ["course_id", "target_level"])),
     ("archive_course", Store.archive_course,
      "Archive a course the learner has abandoned.",
      obj({"course_id": ID}, ["course_id"])),

@@ -124,6 +124,7 @@ Just ask your agent:
 | "just tell me" / "teach me" | Explains the current point directly, then checks it |
 | "harder" / "easier" | Adjusts difficulty |
 | "drop this course" | Archives it (after confirming) |
+| "go for level 5" | Raises the target to full mastery (also offered when you reach level 4) |
 | "save flashcards" | Cards for this session's material, straight into Anki (needs candi) |
 | "open tanki" | tanki in a new terminal tab, on the course's deck (needs candi) |
 | "where is that from?" | The source behind the current point |

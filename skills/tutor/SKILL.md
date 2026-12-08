@@ -80,9 +80,9 @@ can follow them up; do not turn lessons into citation lists.
    branch). For each subskill write 3-6 key points: precise claims the goal actually
    depends on, each verified in and citing a source. Leave out anything off the path
    to the goal, however interesting. The key points are the coverage checklist: a
-   subskill is never finished while one of them is untaught or unchecked. Ask whether
-   they want full mastery (target 5) or the default (4), then call `create_course`
-   (with `sources`) and `start_session`.
+   subskill is never finished while one of them is untaught or unchecked. The target
+   is level 4 by default; do not ask. Use 5 only if the learner already asked for full
+   mastery. Then call `create_course` (with `sources`) and `start_session`.
 4. **Placement: bracket each subskill.** Tell the learner you will ask a few questions,
    one at a time, to find where their knowledge ends. Teach nothing yet. For each
    subskill, search for its edge:
@@ -236,6 +236,12 @@ question per subskill (kind `final` with `subskill_id`) and one integrative prob
 (kind `final` with only `course_id`). Then call `complete_course`. If it is refused,
 work on what it names. On success, show the final map and the weakest areas.
 
+If the target was 4, then offer in one line to continue to level 5 (edge cases,
+pressure tests and teachbacks on every subskill). If the learner accepts, now or in a
+later session, call `raise_target` with `target_level` 5: it reopens the course, and
+teaching continues in Socratic mode. Run a fresh final assessment before completing
+again.
+
 ## Ending a session
 
 When the learner stops (or the conversation is clearly ending), call `end_session`
@@ -284,6 +290,7 @@ If candi is not installed, say that flashcards need the candi plugin
 - "switch to <topic>": end this session and start or resume another course.
 - "add <thing> to the course": `add_to_curriculum`.
 - "drop this course": confirm, then `archive_course`.
+- "go for level 5" / "full mastery": `raise_target` with `target_level` 5.
 - "save flashcards": cards for this session's key points, straight into Anki (candi).
 - "open tanki": `open_tanki` with the course's deck (candi).
 - "where is that from?": give the source of the current point.

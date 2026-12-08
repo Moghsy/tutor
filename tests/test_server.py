@@ -206,6 +206,16 @@ class TutorStoreTest(unittest.TestCase):
         done = self.c.ok("complete_course", course_id=course_id)
         self.assertEqual(done["completed"], course_id)
 
+        # The learner chooses to continue to level 5: the course reopens.
+        err, _, texts = self.c.call("raise_target", course_id=course_id, target_level=4)
+        self.assertTrue(err and "only be raised" in texts[0])
+        raised = self.c.ok("raise_target", course_id=course_id, target_level=5)
+        self.assertTrue(raised["reopened"])
+        self.assertIn("target 5/5, active", raised["_map"])
+        self.c.ok("start_session", course_id=course_id)
+        err, _, texts = self.c.call("complete_course", course_id=course_id)
+        self.assertTrue(err and "target 5" in texts[0])
+
     def test_spacing_grows_only_across_real_gaps(self):
         course_id, subs = self.make_course()
         s = subs[0]["id"]
