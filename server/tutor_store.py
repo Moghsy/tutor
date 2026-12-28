@@ -38,6 +38,9 @@ UNPROMPTED_KINDS = {"recall", "review", "pressure", "edge", "teachback", "final"
 RETRIEVAL_KINDS = {"recall", "review"}
 INACTIVE_AFTER_OTHER_CHECKS = 2
 INACTIVE_AFTER_MINUTES = 30
+# Levels 1-3 describe understanding, which a check right after teaching can show.
+# From this level up the learner works alone, so a raise also needs an unprompted check.
+UNPROMPTED_FROM_LEVEL = 4
 RESULTS = ["correct", "partial", "wrong", "dont_know"]
 CONFIDENCE = ["low", "medium", "high"]
 MAX_INTERVAL_DAYS = 180
@@ -319,7 +322,7 @@ class Store:
         missing = []
         if ev["correct"] < 2:
             missing.append(f"{2 - ev['correct']} more correct check(s) since the last level change")
-        if ev["unprompted_correct"] < 1:
+        if sub["level"] + 1 >= UNPROMPTED_FROM_LEVEL and ev["unprompted_correct"] < 1:
             missing.append("one correct unprompted check (recall, review, pressure, edge or teachback)")
         if sub["level"] + 1 == 5:
             if ev["edge_or_pressure_correct"] < 1:
@@ -1166,8 +1169,8 @@ TOOLS = [
                                                     ["subskill_id", "level"])}},
          ["course_id", "levels"])),
     ("set_level", Store.set_level,
-     "Change a subskill's level. Raises go one level at a time and are refused without recorded "
-     "evidence; lowering is always allowed.",
+     "Change a subskill's level. Raises go one level at a time and need 2 correct checks since the last "
+     "level change; levels 4 and 5 also need an unprompted one. Lowering is always allowed.",
      obj({"subskill_id": ID, "level": {"type": "integer"}, "reason": {"type": "string"}},
          ["subskill_id", "level", "reason"])),
     ("add_misconception", Store.add_misconception,

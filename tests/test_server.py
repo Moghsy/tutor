@@ -111,18 +111,18 @@ class TutorStoreTest(unittest.TestCase):
         self.c.ok("record_check", session_id=sid, key_point_id=inner["key_points"][0]["id"],
                   kind="diagnostic", result="partial", question="What does INNER JOIN return?")
         placed = self.c.ok("place_levels", course_id=course_id,
-                           levels=[{"subskill_id": inner["id"], "level": 2}])
+                           levels=[{"subskill_id": inner["id"], "level": 3}])
         self.assertEqual(placed["state"]["course"]["status"], "active")
         self.assertIn("<- current focus", placed["_map"])
 
-        # Teach then check: a prompted check alone is not enough to raise.
+        # Teach then check: a prompted check alone is not enough to reach level 4.
         kp = inner["key_points"][0]["id"]
         self.c.ok("mark_taught", key_point_ids=[kp])
         r = self.c.ok("record_check", session_id=sid, key_point_id=kp, kind="check",
                       result="correct", question="q1")
         self.assertEqual(r["key_point_status"], "checked")
         self.assertFalse(r["can_raise_level"])
-        err, _, texts = self.c.call("set_level", subskill_id=inner["id"], level=3, reason="did well")
+        err, _, texts = self.c.call("set_level", subskill_id=inner["id"], level=4, reason="did well")
         self.assertTrue(err and "not enough evidence" in texts[0])
 
         # A recall straight away is not retrieval: the idea is still active.
@@ -139,11 +139,11 @@ class TutorStoreTest(unittest.TestCase):
         self.assertTrue(r["counted_as_unprompted"])
         self.assertTrue(r["can_raise_level"])
         # Skipping levels is refused; one step is accepted.
-        err, _, _ = self.c.call("set_level", subskill_id=inner["id"], level=4, reason="x")
+        err, _, _ = self.c.call("set_level", subskill_id=inner["id"], level=5, reason="x")
         self.assertTrue(err)
-        self.c.ok("set_level", subskill_id=inner["id"], level=3, reason="recall + check")
+        self.c.ok("set_level", subskill_id=inner["id"], level=4, reason="recall + check")
         # The evidence was consumed by the raise.
-        err, _, _ = self.c.call("set_level", subskill_id=inner["id"], level=4, reason="again")
+        err, _, _ = self.c.call("set_level", subskill_id=inner["id"], level=5, reason="again")
         self.assertTrue(err)
 
         # Confident and wrong suggests a misconception; a wrong check un-checks the point.
@@ -170,6 +170,34 @@ class TutorStoreTest(unittest.TestCase):
         self.assertEqual(resumed["previous_sessions"][0]["summary"], "covered inner join basics")
         courses = self.c.ok("list_courses")["courses"]
         self.assertEqual(courses[0]["topic"], "SQL joins")
+
+    def test_levels_up_to_three_need_only_two_correct_checks(self):
+        course_id, subs = self.make_course()
+        sid = self.c.ok("start_session", course_id=course_id)["session_id"]
+        s = subs[0]["id"]
+        self.c.ok("record_check", session_id=sid, subskill_id=s, kind="diagnostic",
+                  result="partial", question="d")
+        self.c.ok("place_levels", course_id=course_id, levels=[{"subskill_id": s, "level": 0}])
+
+        def check(question):
+            return self.c.ok("record_check", session_id=sid, subskill_id=s, kind="check",
+                             result="correct", question=question)
+
+        for level in (1, 2, 3):
+            self.assertFalse(check(f"{level}a")["can_raise_level"])
+            self.assertTrue(check(f"{level}b")["can_raise_level"])
+            self.c.ok("set_level", subskill_id=s, level=level, reason="two checks")
+        # Level 4 means independence: prompted checks alone no longer suffice.
+        check("4a")
+        r = check("4b")
+        self.assertFalse(r["can_raise_level"])
+        self.assertEqual(len(r["missing_to_raise"]), 1)
+        self.assertIn("unprompted", r["missing_to_raise"][0])
+        err, _, _ = self.c.call("set_level", subskill_id=s, level=4, reason="x")
+        self.assertTrue(err)
+        r = self.c.ok("record_check", session_id=sid, subskill_id=s, kind="pressure",
+                      result="correct", question="4c")
+        self.assertTrue(r["can_raise_level"])
 
     def test_level_five_needs_edge_and_teachback(self):
         course_id, subs = self.make_course()

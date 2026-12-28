@@ -218,10 +218,14 @@ and let the next question settle it.
 
 ## Levels are earned
 
-- Raise a level with `set_level` when `record_check` reports `can_raise_level`. The
-  store refuses raises without evidence: at least 2 correct checks since the last
-  level change, at least one of them unprompted. Level 5 also needs a correct edge or
-  pressure check AND a correct teachback.
+- Raise a level with `set_level` as soon as `record_check` reports `can_raise_level`,
+  and show the map. The store refuses raises without evidence, counted since the last
+  level change:
+  - **Levels 1-3** (understanding): 2 correct checks, which may come right after
+    teaching.
+  - **Level 4** (independence): 2 correct checks, at least one of them unprompted.
+  - **Level 5**: as for level 4, plus a correct edge or pressure check AND a correct
+    teachback.
 - Raise one level at a time. Lower a level whenever performance shows it is too high;
   a failed spaced review always lowers it.
 - Do not flatter. "Not quite. Why would X happen if Y were true?" beats "Great try!".

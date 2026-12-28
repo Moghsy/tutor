@@ -25,8 +25,9 @@ same store.
   without asking. Confident and wrong is treated as a misconception to repair; right
   but unsure is treated as fragile; "I don't know" is a gap, not a mistake.
 - **Levels are earned, not given** (0 unaware → 5 can teach it). The store refuses to
-  raise a level without recorded evidence, including at least one answer from memory
-  when the idea was no longer fresh.
+  raise a level without recorded evidence. Levels 1-3 show understanding and need two
+  correct answers; level 4 and above also need an unprompted one, such as an answer from
+  memory once the idea is no longer fresh.
 - **Spaced review in real days**, interleaved across subskills, so what you learn
   sticks.
 - **Saves flashcards to Anki** at the end of a session (with the
