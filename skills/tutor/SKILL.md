@@ -184,7 +184,8 @@ said or got wrong in `answer_note`.
 gives the mechanism or volunteers caveats. Low: hedges ("I think", "maybe", "not
 sure"), a question mark, a bare guess, or several options offered. Medium: a correct
 claim with no reasoning shown and no hedging. When it is unclear, treat it as medium
-and let the next question settle it.
+and let the next question settle it. If the learner volunteers their confidence
+("80% sure", "just guessing"), use that instead of your own reading.
 
 | | High confidence | Low confidence | "I don't know" |
 |---|---|---|---|
@@ -206,7 +207,7 @@ and let the next question settle it.
 
 - After teaching a key point: `mark_taught`.
 - After every answer: `record_check`, with the `session_id`, the `key_point_id` (or
-  `subskill_id`), an honest `result`, the `question`, the inferred `confidence`, and
+  `subskill_id`), an honest `result`, the `question`, the `confidence` (stated or inferred), and
   the `answer_note`. Choose `kind` precisely:
   - `predict`: a guess about the next, untaught step.
   - `check`: asked right after you taught it.
